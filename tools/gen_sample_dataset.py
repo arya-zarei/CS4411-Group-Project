@@ -213,7 +213,7 @@ def build(p: dict):
         "trades.csv.gz": csv_bytes(trades, float_format="%.4f"),
         "bars_expected.csv": csv_bytes(bars, float_format="%.10g"),
         "alerts_expected.csv": csv_bytes(alerts, float_format="%.10g"),
-        "symbols.csv": csv_bytes(uni),
+        "symbols.csv": csv_bytes(uni, float_format="%.10g"),  # fixed digits: last-bit float noise differs across CPUs
         "shocks.json": (json.dumps(shocks.to_dict("records"), indent=1) + "\n").encode(),
     }
     return files, trades, bars, alerts, shocks
