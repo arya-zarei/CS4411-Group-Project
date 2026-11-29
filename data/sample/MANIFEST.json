@@ -29,12 +29,12 @@
     "trades.csv.gz": "773a2b0338321fee577d3cebd222ca21157965f1c5ef48b27325d6bc95a7067e",
     "bars_expected.csv": "f47d7698b628dbf058e567ace6b69273a18f5c7059b21d9f8cce2c40b72e5416",
     "alerts_expected.csv": "c51199691f434f79344473aac45c98a177300de9e1c34ce38b6c250e69222bf8",
-    "symbols.csv": "91c6a17883731616d91ede5d726c5c0de2968a343eaad47b92bfb00b82a08c6d",
+    "symbols.csv": "1161b92c72a9b556ad38e226beb8ae7e7a78eaf11234a86a5d45e32b3121cad8",
     "shocks.json": "399cf8f7ac17aeaa64cdf1dbd3147a72668d28ca1f69562f666b5c2e8b606c9b"
   },
   "versions": {
     "numpy": "2.5.3",
     "pandas": "3.0.5",
-    "python": "3.13.18"
+    "python": "3.13.14"
   }
 }

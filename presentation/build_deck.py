@@ -15,7 +15,7 @@ from pptx import Presentation
 from pptx.dml.color import RGBColor
 from pptx.enum.shapes import MSO_CONNECTOR, MSO_SHAPE
 from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
-from pptx.util import Emu, Inches, Pt
+from pptx.util import Inches, Pt
 
 ROOT = Path(__file__).resolve().parent.parent
 FIG = ROOT / "results" / "figures"
@@ -320,13 +320,13 @@ source(s, "Reproduces Kreps et al. 2011, Figure 4. Median of 3 runs; 10 million 
 
 # ---------------------------------------------------------------------------------------------- 10
 s = new_slide(
-    "Reproduction (b): continuous mode answers in tens of milliseconds, until it saturates",
-    'The second reproduction is Figure 7 of the Structured Streaming paper. We ran a stateless pass-through job in both modes. Continuous mode answers in forty-three to eighty-three milliseconds up to forty thousand records per second, then saturates at eighty thousand, where the median jumps to 1.8 seconds. Micro-batch keeps up with at least a hundred thousand, the most our generator can produce, at a few hundred milliseconds. Continuous mode trades throughput for latency, as the paper says. Their latency was about one millisecond; ours includes producer batching and a three-replica write.',
+    "Reproduction (b): continuous mode answers in tens of milliseconds, up to 40,000 records/s",
+    'The second reproduction is Figure 7 of the Structured Streaming paper. We ran a stateless pass-through job in both modes. Continuous mode answers in forty-three to eighty-three milliseconds up to forty thousand records per second, and at eighty thousand it still keeps up, but the median jumps to 1.8 seconds. Micro-batch keeps up with at least a hundred thousand, the most our generator can produce, at a few hundred milliseconds. Continuous mode trades throughput for latency, as the paper says. Their latency was about one millisecond; ours includes producer batching and a three-replica write.',
     "Rawad", 70,
 )
 picture(s, "e1b_continuous_vs_microbatch.png", Inches(0.5), Inches(1.5), w=Inches(8.6))
 bullets(s, Inches(9.3), Inches(1.7), Inches(3.6), Inches(4.5), [
-    ("Continuous:", "p50 43 to 83 ms up to 40,000 records/s; saturates at 80,000 (p50 1.8 s)."),
+    ("Continuous:", "p50 43 to 83 ms up to 40,000 records/s; keeps up at 80,000, but p50 1.8 s."),
     ("Micro-batch:", "at least 100,000 records/s (our input limit), p50 0.3 to 0.6 s."),
     ("Limit:", "one core per partition, so 4 partitions on 4 cores."),
 ], size=17, gap=14)
@@ -348,14 +348,14 @@ source(s, "Bars job, local[4]. The sweeps ran on different CPUs, so values are c
 
 # ---------------------------------------------------------------------------------------------- 12
 s = new_slide(
-    "RQ2: no acknowledged trade lost in 12 broker kills, but acks=all stalls for 9 seconds",
-    "Second question: a broker dies. We killed the leader of partition zero twelve times, and no acknowledged trade was lost. With acks equal to all, writes stalled for about nine seconds on every partition, because the dead broker stays in the in-sync set until it is fenced, which takes the nine second session timeout. With acks equal to one, only the dead broker's partitions stalled, but that setting can lose acknowledged writes; we saw it once. In one run Spark dropped trades as late, because partitions resumed 3.8 seconds apart and our time compression stretched that past the watermark. The watermark must exceed the failover skew.",
+    "RQ2: no acknowledged trade lost in 12 broker kills, but acks=all stalls for 9 to 12 seconds",
+    "Second question: a broker dies. We killed the leader of partition zero twelve times, and no acknowledged trade was lost. With acks equal to all and the idempotent producer, writes stalled for about nine seconds on every partition, because the dead broker stays in the in-sync set until it is fenced, which takes the nine second session timeout. Without idempotence the stall was longer, eleven and a half seconds. With acks equal to one, only the dead broker's partitions stalled, but that setting can lose acknowledged writes; we saw it once. In one run Spark dropped trades as late, because partitions resumed 3.8 seconds apart and our time compression stretched that past the watermark. The watermark must exceed the failover skew.",
     "Mark", 85,
 )
 picture(s, "e2_broker_crash.png", Inches(0.5), Inches(1.5), w=Inches(8.6))
 bullets(s, Inches(9.3), Inches(1.7), Inches(3.6), Inches(4.8), [
     ("0 lost", "in 12 leader kills (RF 3, min ISR 2)."),
-    ("acks=all:", "every partition stalls about 9 s: the session timeout."),
+    ("acks=all:", "every partition stalls: 9.3 s idempotent (the session timeout), 11.5 s without."),
     ("acks=1:", "only the dead leader's partitions stall, but acknowledged writes can be lost."),
     ("Watermark", "must exceed failover skew or Spark drops late trades."),
 ], size=16, gap=12)
@@ -409,7 +409,7 @@ bullets(s, Inches(6.9), Inches(2.1), Inches(5.9), Inches(4.5), [
     "Rates are this machine's capacity; above 90,000 records/s, our generator's",
     "Loopback network: acks=all latency understated",
     "A killed container is not a failed node or a partition",
-    "9 s stall = the session timeout setting",
+    "9 s stall (idempotent) = the session timeout setting",
     "Still true: output exact, nothing acknowledged lost, relative comparisons",
 ], size=17, gap=10)
 
@@ -430,12 +430,12 @@ bullets(s, Inches(7.5), Inches(1.8), Inches(5.3), Inches(4.5), [
 # ---------------------------------------------------------------------------------------------- 17
 s = new_slide(
     "Conclusions: speed, durability and exactly-once hold, if configured and measured",
-    'To sum up. Processing mode sets the latency floor, and the trigger should match the load. With replication factor three and a minimum of two, no acknowledged trade was lost, and Spark recovers in about fifteen seconds with exact output. Exactly-once output needs an idempotent sink, and it cost us nothing we could measure. Everything is reproducible: one docker compose up, make golden to check against the oracle, scripted experiments, and the code and data in the repository and the zip. Thank you. We are happy to take questions.',
+    'To sum up. Processing mode sets the latency floor, and the trigger should match the load. With replication factor three and a minimum of two, no acknowledged trade was lost, and Spark recovers in thirteen to fifteen seconds with exact output. Exactly-once output needs an idempotent sink, and it cost us nothing we could measure. Everything is reproducible: one docker compose up, make golden to check against the oracle, scripted experiments, and the code and data in the repository and the zip. Thank you. We are happy to take questions.',
     "All three", 60,
 )
 for i, (rq, line, col) in enumerate([
     ("RQ1", "Mode sets the latency floor; match the trigger to the load; partitions beyond cores do not help.", BLUE),
-    ("RQ2", "RF 3 + min ISR 2: 0 acknowledged trades lost; Spark back in about 15 s, exact output.", AQUA),
+    ("RQ2", "RF 3 + min ISR 2: 0 acknowledged trades lost; Spark back in 13 to 15 s, exact output.", AQUA),
     ("RQ3", "Exactly-once needs an idempotent sink: 300 duplicates vs 0, no measurable cost.", ORANGE),
 ]):
     yy = Inches(1.6 + i * 1.2)

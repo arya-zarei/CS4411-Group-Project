@@ -23,7 +23,7 @@ A seeded generator makes the correct output known exactly, so we check every run
 reproduce two published results, producer batching (Kreps et al., Figure 4) and continuous versus
 micro-batch latency (Armbrust et al., Figure 7), and add what neither paper measured: whether the output
 stays correct when a broker or the Spark job crashes, and what exactly-once output costs. No
-acknowledged trade was lost in 12 broker crashes. Spark recovered from its own crash in about 14
+acknowledged trade was lost in 12 broker crashes. Spark recovered from its own crash in 13 to 15
 seconds with exact output. Plain inserts left 300 duplicate rows after every crash, while upserts left
 none and cost nothing we could measure at 2,000 trades per second. All measurements come from one
 4-CPU machine, and Section~\ref{sec:limits} says what that does to the conclusions.
@@ -237,7 +237,7 @@ Table~\ref{tab:failure} lists each failure we injected or considered and what th
 \toprule
 Failure & What happens & Measured in \\
 \midrule
-Leader broker killed, acks=all & Writes to every partition stall until the controller fences the dead broker and removes it from the ISR; then they continue. No acknowledged trade is lost. The stall matches \code{broker.session.timeout.ms} (9,000 ms) plus up to one heartbeat interval. & E2 \\
+Leader broker killed, acks=all & Writes to every partition stall until the controller fences the dead broker and removes it from the ISR; then they continue. No acknowledged trade is lost. With the idempotent producer the stall matches \code{broker.session.timeout.ms} (9,000 ms) plus up to one heartbeat interval; without idempotence it was longer (11.5 s median). & E2 \\
 Leader broker killed, acks=1 & Only the partitions the dead broker led stall. Records it had acknowledged but not yet replicated can be lost when a follower takes over; not every kill loses data. & E2 \\
 Producer retry without idempotence & A retried batch can be written twice. & E2, Section~\ref{sec:challenges} \\
 Spark killed & Spark restarts from the checkpoint. Recovery time is mostly JVM and Spark start-up. Output stays exact with the upsert sink. & E3 \\
@@ -296,7 +296,8 @@ error on division by zero.
 standard deviations from that symbol's average over the previous 30 bars. We read ``price change'' as
 the bar-to-bar log return of the close. For each bar we take the 30 previous returns, compute their
 mean and sample standard deviation, and alert when the new return differs from the mean by more than
-three standard deviations. A symbol with fewer than 31 bars, or with zero variance, never alerts.
+three standard deviations. A symbol's first 31 bars never alert (the 32nd is the first that can), and neither does a bar whose
+30 previous returns have zero variance.
 
 \paragraph{Sink and dashboard.} Each batch is one PostgreSQL transaction (Section~\ref{sec:integration}).
 Grafana shows candlesticks, VWAP, alerts and Spark's own progress metrics.
@@ -313,7 +314,7 @@ alert equals the oracle's despite both crashes. The same dashboard also runs on 
 
 \begin{figure}[H]
 \centering\includegraphics[width=0.95\textwidth]{dashboard-live.png}
-\caption{The Grafana dashboard during the live Coinbase run: 220 bars written, 10 symbols, Kafka lag 0, and the
+\caption{The Grafana dashboard partway through the live Coinbase run, when 220 of the final 230 bars had been written: 10 symbols, Kafka lag 0, and the
 one-minute candlesticks and VWAP of one symbol.}
 \label{fig:dashboard}
 \end{figure}
@@ -328,7 +329,7 @@ the topic. A run therefore passes or fails, including every crash experiment. Th
 %------------------------------------------------------------------------------------------------
 \section{Experiments and results}
 \label{sec:results}
-\paragraph{Setup.} All experiments ran on one virtual machine with 4 CPUs, 16 GB of memory and Docker,
+\paragraph{Setup.} All experiments ran on one virtual machine with 4 CPUs, 15.7 GB of memory and Docker,
 alone on it, three runs per setting (six kills for E2 with acks=1). Latency is the median over runs of
 each run's p50, p95 and p99. Sustained throughput is the highest input rate at which Spark keeps up
 over a five-minute run. We drop a warm-up period from every latency measurement, because JVM
@@ -366,22 +367,24 @@ nothing, so we do not report it. See Figure~\ref{fig:e1a}.
 \subsection{E1b: continuous versus micro-batch (reproduction of Armbrust et al., Figure 7)}
 A stateless pass-through job copies one topic to another. In continuous mode with 4 partitions, median
 latency was 43 to 83 ms from 5,000 to 40,000 records per second (p99 0.3 to 0.9 s). At 80,000 records per
-second its four tasks saturated: p50 rose to 1.8 s and p99 to 6.9 s. Micro-batch mode with a 100 ms
+second it still kept up in all three runs, but its latency rose: p50 to 1.8 s and p99 to 6.9 s. Micro-batch mode with a 100 ms
 trigger kept up with the highest rate we could generate, at least 100,000 records per second, with
 p50 between 0.27 and 0.62 s. See Figure~\ref{fig:e1b}.
 
 \begin{figure}[H]
 \centering\includegraphics[width=0.85\textwidth]{e1b_continuous_vs_microbatch.png}
-\caption{E1b: continuous mode has the lower latency until it saturates; micro-batch sustains a higher rate.}
+\caption{E1b: continuous mode has the lower latency up to 40,000 records/s; at 80,000 its latency rises to seconds, while micro-batch sustains a higher rate.}
 \label{fig:e1b}
 \end{figure}
 
 \subsection{E1c: partitions and trigger interval (RQ1)}
 Here we ran the real bars job in five-minute steps at 30,000, 60,000 and 90,000 records per second.
-One partition sustained 75,000 records per second (one of three runs passed 90,000). Three and six
+After the first failing step the harness bisects once between the last passing and the first failing
+rate, so 75,000 is the midpoint of 60,000 and 90,000. One partition sustained 75,000 records per second
+(one of three runs passed 90,000). Three and six
 partitions, and every trigger from 500 ms to 5 s, sustained at least 90,000, which is the most our
 generator could supply while sharing four cores with Spark. The 100 ms trigger reached its limit in one run of
-three, at 75,000. Figure~\ref{fig:e1c-tp} shows this.
+three, at the 75,000 bisection step. Figure~\ref{fig:e1c-tp} shows this.
 
 \begin{figure}[H]
 \centering\includegraphics[width=0.85\textwidth]{e1c_sustained_throughput.png}
@@ -430,9 +433,11 @@ batch has more tasks and more state-store work. See Figures~\ref{fig:e1c-30} and
 We killed the broker that led partition 0 halfway through a 40-minute virtual run, with acks=1, with
 acks=all, and with acks=all but no idempotence. No acknowledged trade was lost in any of the 12 kills.
 
-With acks=all, writes stalled for 9.3 s [8.1 to 9.5] on every partition. The longest gap with no
+With acks=all and the idempotent producer, writes stalled for 9.3 s [8.1 to 9.5] on every partition. The longest gap with no
 acknowledgement anywhere was 9.1 s. The reason is that the dead broker stays in every partition's ISR
-until the controller fences it, which takes the 9 s \code{broker.session.timeout.ms}. With acks=1 only the
+until the controller fences it, which takes the 9 s \code{broker.session.timeout.ms}. Without idempotence the acks=all stall was
+longer, 11.5 s [10.1 to 14.8] (longest gap anywhere 9.4 s [8.4 to 11.0]), so the timeout sets the
+minimum stall, not all of it. With acks=1 only the
 partitions the dead broker led stalled, for 10.3 s [9.3 to 12.4], and the other partitions kept
 acknowledging (longest gap anywhere 0.08 s). No duplicates appeared in these runs, even without
 idempotence, although an earlier fault check did produce one (Section~\ref{sec:challenges}). A dry run
@@ -496,15 +501,16 @@ higher because the producer and the CPU are newer. The paper used two dedicated 
 approximate a batch of $n$ messages as $n \times 200$ bytes, since the Java producer sizes batches in bytes.
 
 \paragraph{Reproduction (b).} Continuous processing gives much lower latency (tens of milliseconds
-against hundreds) up to a saturation point, past which its latency climbs steeply, while micro-batch
-sustains a higher input rate. The shape matches Armbrust et al. Their continuous latency was about
+against hundreds) up to 40,000 records per second. At 80,000 it still kept up, but its latency climbed
+to seconds, while micro-batch sustains a higher input rate at a few hundred milliseconds. The shape matches Armbrust et al. Their continuous latency was about
 1 ms, and ours is tens of milliseconds because ours includes the producer's batching (\code{linger.ms}
 of 5), a Kafka write with acks=all on three replicas, and the sink's own producer. The limit of one
-core per partition on four cores is the constraint the paper describes, and we hit it.
+core per partition is the constraint the paper describes, and spike S3 hit it: with 6 partitions on
+four cores, two partitions never got a task.
 
 \paragraph{Extension.} For RQ2, with replication factor 3 and a minimum ISR of 2, no acknowledged trade
-was lost in 12 leader kills. The price of acks=all is a stall of about 9 s on every partition until the
-dead broker is fenced. Acks=1 confines the stall to the dead broker's partitions but can lose
+was lost in 12 leader kills. The price of acks=all is a stall on every partition until the dead broker is
+fenced: about 9 s with the idempotent producer, 11.5 s without it. Acks=1 confines the stall to the dead broker's partitions but can lose
 acknowledged writes, which we saw once, in a dry run. Spark recovers from its own crash in 13 to 15 s
 with exact output. For RQ3, plain inserts are wrong after a crash (300 duplicate rows every time), and upserts
 are exact at no cost we could measure at 2,000 records per second.
@@ -554,7 +560,7 @@ the PostgreSQL integration tests on every push. The README explains how to run e
 \section{Limitations: what one machine can and cannot show}
 \label{sec:limits}
 All three brokers, Spark (\code{local[4]}), PostgreSQL, Grafana, the generator and the measuring harness
-ran on one virtual machine with 4 CPUs and 16 GB. Every container shares those four cores, one disk and
+ran on one virtual machine with 4 CPUs and 15.7 GB of memory. Every container shares those four cores, one disk and
 the loopback network. Our results are therefore sound for what they compare on this machine and weak as
 absolute numbers.
 
@@ -567,7 +573,9 @@ absolute numbers.
   \item \textbf{Our input is itself a ceiling.} The Python generator tops out near 100,000 records per second
         while Spark runs beside it. ``At least 90,000'' and ``micro-batch kept up at 100,000'' mean that the
         pipeline did not saturate before our input did. The true maximum is unknown.
-  \item \textbf{Partition scaling is capped by cores.} More partitions than cores did not help (E1b, E1c). That
+  \item \textbf{Partition scaling is capped by cores.} More partitions than cores did not help: in spike S3, continuous mode with
+        6 partitions on four cores left two partitions without a task, and in E1c six partitions sustained
+        no more than three. That
         shows the four-core limit and says nothing about how Kafka scales. The benefits of partitions in
         production, such as consumers on many machines and many disks, cannot appear here.
   \item \textbf{No network cost.} Replication between brokers crosses the loopback interface, so the latency of
@@ -588,8 +596,9 @@ absolute numbers.
         It does not model a network partition, a slow or full disk, a failed rack, a lost machine, or two
         brokers failing together. With three brokers on one host, the host is a single point of failure that
         none of our experiments can survive.
-  \item \textbf{Detection time is configuration, not network behavior.} The 9 s stall in E2 equals the
-        controller's \code{broker.session.timeout.ms} of 9,000 ms. On a real network, detection also depends on
+  \item \textbf{Detection time is configuration, not network behavior.} The 9 s stall in E2 with the idempotent
+        producer equals the controller's \code{broker.session.timeout.ms} of 9,000 ms (without idempotence
+        it was 11.5 s). On a real network, detection also depends on
         latency, partitions and clocks, and the stall could be shorter if tuned, or longer. We measured how this
         configuration reacts to a clean kill, not how fast Kafka recovers in general.
   \item \textbf{We injected the favorable failure.} A crashed leader's followers hold identical data, so a
@@ -620,13 +629,15 @@ multi-node cluster to extend the study.
 %------------------------------------------------------------------------------------------------
 \section{Conclusion}
 \paragraph{RQ1.} The processing mode sets the latency floor. Continuous processing answers in tens of
-milliseconds but saturates between 40,000 and 80,000 records per second on four cores, while micro-batch
+milliseconds up to 40,000 records per second on four cores; at 80,000 it still keeps up, but its latency
+rises to seconds (p50 1.8 s, p99 6.9 s), while micro-batch
 trades hundreds of milliseconds for at least 100,000 records per second. For the bars pipeline the
 trigger should match the load: 500 ms at moderate load, 1 s at high load, and 5 s was never best. More
 partitions than cores did not help.
 
 \paragraph{RQ2.} With replication factor 3 and a minimum ISR of 2, no acknowledged trade was lost in 12
-leader kills. Acks=all stalls all writes for about 9 s until the dead broker is fenced, and acks=1 stalls
+leader kills. Acks=all stalls all writes until the dead broker is fenced, for about 9 s with the
+idempotent producer and 11.5 s without it, and acks=1 stalls
 only its partitions but can lose acknowledged writes. A failover can also make Spark drop trades as late
 when the watermark is shorter than the skew between partitions. Spark recovers from its own crash in
 about 13 to 15 s with exact output.
