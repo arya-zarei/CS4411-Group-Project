@@ -56,7 +56,7 @@ Our first reproduction is Figure 4 of the original Kafka paper: batching makes a
 --- Slide 10 ---
 [Rawad, about 40 s]
 
-The second reproduction is Figure 7 of the Structured Streaming paper. We ran a stateless pass-through job in both modes. Continuous mode answers in forty-three to eighty-three milliseconds up to forty thousand records per second, then saturates at eighty thousand, where the median jumps to 1.8 seconds. Micro-batch keeps up with at least a hundred thousand, the most our generator can produce, at a few hundred milliseconds. Continuous mode trades throughput for latency, as the paper says. Their latency was about one millisecond; ours includes producer batching and a three-replica write.
+The second reproduction is Figure 7 of the Structured Streaming paper. We ran a stateless pass-through job in both modes. Continuous mode answers in forty-three to eighty-three milliseconds up to forty thousand records per second, and at eighty thousand it still keeps up, but the median jumps to 1.8 seconds. Micro-batch keeps up with at least a hundred thousand, the most our generator can produce, at a few hundred milliseconds. Continuous mode trades throughput for latency, as the paper says. Their latency was about one millisecond; ours includes producer batching and a three-replica write.
 
 --- Slide 11 ---
 [Mark, about 40 s]
@@ -64,9 +64,9 @@ The second reproduction is Figure 7 of the Structured Streaming paper. We ran a 
 For the first question we ran the real bars job at thirty, sixty and ninety thousand records per second. One partition sustains about seventy-five thousand, and three or six sustain at least ninety thousand, the limit of our generator. On latency, the best trigger changes with load. At thirty thousand a half-second trigger is fastest, 1.7 seconds. At sixty thousand a batch takes about two seconds whatever the trigger, so a shorter trigger only adds overhead, and one second wins at 4.9 seconds. Five seconds is always slowest.
 
 --- Slide 12 ---
-[Mark, about 45 s]
+[Mark, about 50 s]
 
-Second question: a broker dies. We killed the leader of partition zero twelve times, and no acknowledged trade was lost. With acks equal to all, writes stalled for about nine seconds on every partition, because the dead broker stays in the in-sync set until it is fenced, which takes the nine second session timeout. With acks equal to one, only the dead broker's partitions stalled, but that setting can lose acknowledged writes; we saw it once. In one run Spark dropped trades as late, because partitions resumed 3.8 seconds apart and our time compression stretched that past the watermark. The watermark must exceed the failover skew.
+Second question: a broker dies. We killed the leader of partition zero twelve times, and no acknowledged trade was lost. With acks equal to all and the idempotent producer, writes stalled for about nine seconds on every partition, because the dead broker stays in the in-sync set until it is fenced, which takes the nine second session timeout. Without idempotence the stall was longer, eleven and a half seconds. With acks equal to one, only the dead broker's partitions stalled, but that setting can lose acknowledged writes; we saw it once. In one run Spark dropped trades as late, because partitions resumed 3.8 seconds apart and our time compression stretched that past the watermark. The watermark must exceed the failover skew.
 
 --- Slide 13 ---
 [Rawad, about 25 s]
@@ -91,4 +91,4 @@ Finally, real data. We ran the producer against Coinbase's public feed for ten p
 --- Slide 17 ---
 [All three, about 40 s]
 
-To sum up. Processing mode sets the latency floor, and the trigger should match the load. With replication factor three and a minimum of two, no acknowledged trade was lost, and Spark recovers in about fifteen seconds with exact output. Exactly-once output needs an idempotent sink, and it cost us nothing we could measure. Everything is reproducible: one docker compose up, make golden to check against the oracle, scripted experiments, and the code and data in the repository and the zip. Thank you. We are happy to take questions.
+To sum up. Processing mode sets the latency floor, and the trigger should match the load. With replication factor three and a minimum of two, no acknowledged trade was lost, and Spark recovers in thirteen to fifteen seconds with exact output. Exactly-once output needs an idempotent sink, and it cost us nothing we could measure. Everything is reproducible: one docker compose up, make golden to check against the oracle, scripted experiments, and the code and data in the repository and the zip. Thank you. We are happy to take questions.
